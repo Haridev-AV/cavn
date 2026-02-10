@@ -64,7 +64,7 @@ def get_context_features(ecg_segment, ppg_segment):
     return np.array([k_ecg, s_ppg, hr_diff_norm, zcr_norm], dtype=np.float32)
 
 
-def train_model(batch, model, loss_ce, device, weight):
+def train_model(batch, model, loss_ce, device, weight, rbr_sampler=None):
     signal_train, y_train = batch
     batch_size = len(signal_train)
     length = 2500
@@ -92,7 +92,6 @@ def train_model(batch, model, loss_ce, device, weight):
     context_features = []
     for i in range(batch_size):
         # For simplicity, use the same segment for both ECG and PPG
-        # In a real implementation, you'd separate ECG and PPG channels
         ecg_segment = signal_train[i, 0, :].cpu().numpy()  # Assume channel 0 is ECG
         ppg_segment = signal_train[i, 1, :].cpu().numpy() if signal_train.shape[1] > 1 else ecg_segment  # Assume channel 1 is PPG
         context = get_context_features(ecg_segment, ppg_segment)
@@ -101,7 +100,8 @@ def train_model(batch, model, loss_ce, device, weight):
     context_features = torch.tensor(np.array(context_features), dtype=torch.float32).to(device)
 
     # model prediction - hybrid model takes (signal, context)
-    Y_train_prediction = model(signal_train, context_features)
+    # RBR Modification: HybridCAVN now returns (pred, embedding)
+    Y_train_prediction, cnn_embedding = model(signal_train, context_features)
 
     # For hybrid model, we don't have the contrastive features like CNN
     # So we'll use dummy features for compatibility
@@ -118,6 +118,38 @@ def train_model(batch, model, loss_ce, device, weight):
     Y_pred_squeezed = Y_train_prediction.squeeze(-1)
     Y_pred_squeezed = torch.clamp(Y_pred_squeezed, min=-10, max=10)
     loss = loss_ce(Y_pred_squeezed, y_train)
+
+    # --- RBR Integration (Hybrid) ---
+    if rbr_sampler is not None and false_alarm_batch > 0:
+        # 1. Get embedding of false alarms (from CNN part)
+        false_embeddings = cnn_embedding[false_alarm_index]
+        
+        # 2. Retrieve Look-alike True Alarms
+        retrieved_signals, _ = rbr_sampler.retrieve_hard_positives(false_embeddings)
+        
+        if retrieved_signals is not None:
+             retrieved_signals = retrieved_signals.to(device)
+             
+             # 3. We must compute context features for retrieved signals too!
+             r_context_features = []
+             r_batch_size = len(retrieved_signals)
+             for i in range(r_batch_size):
+                 ecg_seg = retrieved_signals[i, 0, :].cpu().numpy()
+                 ppg_seg = retrieved_signals[i, 1, :].cpu().numpy() if retrieved_signals.shape[1] > 1 else ecg_seg
+                 r_ctx = get_context_features(ecg_seg, ppg_seg)
+                 r_context_features.append(r_ctx)
+                 
+             r_context_features = torch.tensor(np.array(r_context_features), dtype=torch.float32).to(device)
+             
+             # 4. Run forward pass
+             r_pred, _ = model(retrieved_signals, r_context_features)
+             
+             # 5. Loss
+             r_targets = torch.ones(r_batch_size, device=device)
+             r_pred_sq = r_pred.squeeze(-1)
+             r_pred_sq = torch.clamp(r_pred_sq, min=-10, max=10)
+             
+             loss = loss + loss_ce(r_pred_sq, r_targets)
 
     # Check for NaN/Inf in loss
     if torch.isnan(loss) or torch.isinf(loss):
@@ -153,7 +185,8 @@ def eval_model(batch, model, loss_ce, device):
     context_features = torch.tensor(np.array(context_features), dtype=torch.float32).to(device)
 
     # prediction - hybrid model takes (signal, context)
-    Y_train_prediction = model(signal_train, context_features)
+    # RBR Modification: Handle tuple return
+    Y_train_prediction, _ = model(signal_train, context_features)
 
     # Check for NaN/Inf in predictions
     if torch.isnan(Y_train_prediction).any() or torch.isinf(Y_train_prediction).any():

@@ -1,8 +1,15 @@
 import torch
 import time
 import numpy as np
-from models.cnn.realtime.nets import CNNClassifier
-from models.hybrid.realtime.nets import HybridCAVN  # Ensure this import matches your file structure
+import sys
+import os
+
+# Add project root to sys.path
+project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(project_root)
+
+from src.models.cnn.realtime.nets import CNNClassifier
+from src.models.hybrid.realtime.nets import HybridCAVN  # Ensure this import matches your file structure
 
 def benchmark_inference(model, device, is_hybrid=False, num_runs=1000):
     """

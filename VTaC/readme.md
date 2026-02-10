@@ -53,13 +53,13 @@ To run the full simulation with 3 hospitals and a central server:
 
 **To run the Hybrid CAVN (Proposed):**
 ```powershell
-python run_fl_simulation.py --mode hybrid
+python scripts/run_fl_simulation.py --mode hybrid
 ```
 
 **To run the Baseline CNN (Comparison):**
 
 ```powershell
-python run_fl_simulation.py --mode cnn
+python scripts/run_fl_simulation.py --mode cnn
 ```
 
 ---
@@ -67,12 +67,16 @@ python run_fl_simulation.py --mode cnn
 ## Repository Structure
 
 ```
-models/hybrid/: Contains the HybridCAVN architecture.
-models/cnn/: Contains the baseline CNN architecture and VTaC data utilities.
-fl_server.py: Implementation of the Flower Server and FedAvg strategy.
-fl_client.py: Federated Learning client logic and local training loops.
-run_fl_simulation.py: Orchestration script to launch the server and multiple clients.
-run_centralized_hybrid.py: Benchmark script for non-federated training.
+src/: Contains the source code for models, federated learning, and preprocessing.
+    models/hybrid/: Contains the HybridCAVN architecture.
+    models/cnn/: Contains the baseline CNN architecture and VTaC data utilities.
+    fl/: Contains Federated Learning client and server logic.
+    preprocessing/: Contains data processing scripts.
+
+scripts/: Contains execution scripts.
+    run_fl_simulation.py: Orchestration script.
+    run_centralized_hybrid.py: Benchmark script.
+    ...
 ```
 
 ---

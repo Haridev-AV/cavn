@@ -6,7 +6,12 @@ import flwr as fl
 import sys
 import os
 import argparse
-from fl_client import VTaCClient
+
+# Add project root to sys.path to resolve src imports
+project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(project_root)
+
+from src.fl.client import VTaCClient
 
 
 def main():

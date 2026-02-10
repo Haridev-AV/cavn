@@ -8,7 +8,7 @@ import os
 
 # Change to the train.py directory
 script_dir = os.path.dirname(os.path.abspath(__file__))
-train_script = os.path.join(script_dir, "models", "cnn", "realtime", "train.py")
+train_script = os.path.join(script_dir, "..", "src", "models", "cnn", "realtime", "train.py")
 
 # Parameters: batch_size, lr, dl, dropout, pos_weight, seed
 # Note: max_epoch is hardcoded in train.py as 500

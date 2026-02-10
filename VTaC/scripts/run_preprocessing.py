@@ -17,7 +17,7 @@ def run_filtering():
         print(f"\nFiltering {split} split...")
         try:
             result = subprocess.run(
-                [sys.executable, "preprocessing/filtering.py", split],
+                [sys.executable, "src/preprocessing/filtering.py", split],
                 check=True,
                 capture_output=True,
                 text=True
@@ -49,7 +49,7 @@ def run_standardization(choice="2"):
     try:
         # Run standardize.py and provide input
         process = subprocess.Popen(
-            [sys.executable, "preprocessing/standardize.py"],
+            [sys.executable, "src/preprocessing/standardize.py"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

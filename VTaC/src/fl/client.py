@@ -9,15 +9,15 @@ from sklearn.metrics import roc_auc_score
 from scipy.stats import kurtosis, skew
 
 # Import Models
-from models.cnn.realtime.nets import CNNClassifier
-from models.hybrid.realtime.nets import HybridCAVN
+from src.models.cnn.realtime.nets import CNNClassifier
+from src.models.hybrid.realtime.nets import HybridCAVN
 
 # Conditionally import tools based on model type
 def get_model_tools(model_type):
     if model_type.lower() == "hybrid":
-        from models.hybrid.realtime.tools import Dataset_train, train_model, eval_model
+        from src.models.hybrid.realtime.tools import Dataset_train, train_model, eval_model
     else:  # default to cnn
-        from models.cnn.realtime.tools import Dataset_train, train_model, eval_model
+        from src.models.cnn.realtime.tools import Dataset_train, train_model, eval_model
     return Dataset_train, train_model, eval_model
 
 # Import tools will be done dynamically in __init__ 
@@ -39,13 +39,38 @@ class VTaCClient(fl.client.NumPyClient):
 
         self.load_data()
         self.initialize_model()
+        
+        # Initialize RBR Sampler
+        # Import here to avoid circular dependencies if any
+        from src.data.rbr_sampler import RBRSampler
+        self.rbr_sampler = RBRSampler(self.hospital_id, self.data_dir)
+        
+        # Run Warmup Phase
+        # Define callback for RBR warmup because Hybrid model needs context features
+        def get_embeddings(signal_segment):
+            # signal_segment: [N, 4, 2500] should be on device
+            # Ensure passed tensor is on device
+            signal_segment = signal_segment.to(self.device)
+            
+            with torch.no_grad():
+                if self.model_type == "hybrid":
+                     context = self.get_context_features(signal_segment)
+                     _, embeddings = self.model(signal_segment, context)
+                else:
+                     # CNN returns (pred, embedding)
+                     _, embeddings = self.model(signal_segment)
+            return embeddings
+
+        self.rbr_sampler.warmup(self.train_loader, self.device, get_embeddings)
 
     def initialize_model(self):
         """Clean initialization logic"""
         # 1. Base CNN
         base_cnn = CNNClassifier(
             inputs=self.num_channels,
-            dropout=self.params["dropout"]
+            dropout=self.params["dropout"],
+            # Ensure features match what RBR expects? 
+            # RBR expects embeddings. CNN output is fine.
         ).to(self.device)
 
         if self.model_type == "hybrid":
@@ -117,9 +142,11 @@ class VTaCClient(fl.client.NumPyClient):
 
         if self.model_type == "hybrid":
             context = self.get_context_features(inputs)
-            outputs = self.model(inputs, context)
+            # Unpack tuple output
+            outputs, _ = self.model(inputs, context)
         else:
-            outputs = self.model(inputs)
+            # Unpack tuple output
+            outputs, _ = self.model(inputs)
             
         return outputs, targets
 
@@ -135,12 +162,14 @@ class VTaCClient(fl.client.NumPyClient):
                 self.optimizer.zero_grad()
                 
                 # Use the proper training pipeline from tools.py
+                # PASS RBR SAMPLER
                 loss, _, _, _ = self.train_model(
                     batch, 
                     self.model, 
                     self.criterion, 
                     self.device, 
-                    weight=self.params.get("differ_loss_weight", 0.0)
+                    weight=self.params.get("differ_loss_weight", 0.0),
+                    rbr_sampler=self.rbr_sampler
                 )
                 
                 # Ensure gradient calculation with tiny epsilon

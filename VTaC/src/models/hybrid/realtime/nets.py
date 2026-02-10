@@ -36,7 +36,13 @@ class HybridCAVN(nn.Module):
 
     def forward(self, x, context):
         # 1. Get CNN features (Signal path)
-        cnn_out = self.cnn(x) # [Batch, 1]
+        # CNNClassifier now returns (logits, embedding)
+        # We need the logits for the hybrid fusion (as per original code: cnn_out = self.cnn(x))
+        # But wait, original code used cnn_out as a feature [Batch, 1]?
+        # "cnn_out = self.cnn(x) # [Batch, 1]"
+        # Yes, it used the logit.
+        
+        cnn_out_logit, cnn_embedding = self.cnn(x) # [Batch, 1], [Batch, 256]
         
         # 2. Get Context features (Statistics path)
         context_out = self.context_net(context) # [Batch, 4]
@@ -45,7 +51,10 @@ class HybridCAVN(nn.Module):
         context_out = context_out * 2.0
         
         # 4. Concatenate
-        combined = torch.cat((cnn_out, context_out), dim=1)
+        combined = torch.cat((cnn_out_logit, context_out), dim=1)
         
         # 5. Final Prediction
-        return self.fusion(combined)
+        prediction = self.fusion(combined)
+        
+        # Return prediction and the CNN embedding (for RBR)
+        return prediction, cnn_embedding

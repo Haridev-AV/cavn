@@ -13,14 +13,17 @@ import argparse
 def run_server():
     """Run the FL server in a separate thread"""
     print("Starting FL Server...")
-    cmd = [sys.executable, "fl_server.py"]
+    # Assume running from project root
+    script_path = os.path.join("src", "fl", "server.py")
+    cmd = [sys.executable, script_path]
     return subprocess.Popen(cmd, cwd=os.getcwd())
 
 
 def run_client(hospital_id, mode):
     """Run a client for a specific hospital"""
     print(f"Starting Client for Hospital {hospital_id} (Mode: {mode})...")
-    cmd = [sys.executable, "run_client.py", str(hospital_id), "--mode", mode]
+    script_path = os.path.join("scripts", "run_client.py")
+    cmd = [sys.executable, script_path, str(hospital_id), "--mode", mode]
     return subprocess.Popen(cmd, cwd=os.getcwd())
 
 
