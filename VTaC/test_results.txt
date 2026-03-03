@@ -1,0 +1,7 @@
+test_retrieval (test_rbr_sampler.TestRBRSampler.test_retrieval) ... ok
+test_warmup_indexing (test_rbr_sampler.TestRBRSampler.test_warmup_indexing) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.556s
+
+OK

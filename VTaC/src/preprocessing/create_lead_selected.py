@@ -28,7 +28,7 @@ except ImportError:
         return iterable
 
 # Paths
-PHYSIONET_BASE = "physionet.org/files/vtac/1.0"
+PHYSIONET_BASE = "dataset/physionet.org/files/vtac/1.0"
 WAVEFORMS_DIR = os.path.join(PHYSIONET_BASE, "waveforms")
 SPLIT_CSV = os.path.join(PHYSIONET_BASE, "benchmark_data_split.csv")
 LABELS_CSV = os.path.join(PHYSIONET_BASE, "event_labels.csv")

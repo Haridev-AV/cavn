@@ -2,6 +2,7 @@
 Z-score normalization and per-sample clipping
 """
 import torch
+import os
 from rich import print
 from rich.progress import track
 from matplotlib import pyplot as plt
@@ -53,6 +54,7 @@ def create_splits(mu, sigma):
                     samples[x, i] = (samples[x, i] - mu_i) / sigma_i
 
         samples = samples.float()
+        os.makedirs(os.path.dirname(f"data/out/population-norm/{split}.pt"), exist_ok=True)
         torch.save((samples, ys, names), f"data/out/population-norm/{split}.pt")
 
 
@@ -74,6 +76,7 @@ def create_individual_splits():
                     samples[x, i] = (samples[x, i] - mu_i) / sigma_i
 
         samples = samples.float()
+        os.makedirs(os.path.dirname(f"data/out/sample-norm/{split}.pt"), exist_ok=True)
         torch.save((samples, ys, names), f"data/out/sample-norm/{split}.pt")
 
 

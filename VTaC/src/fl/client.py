@@ -9,25 +9,30 @@ from sklearn.metrics import roc_auc_score
 from scipy.stats import kurtosis, skew
 
 # Import Models
-from models.cnn.realtime.nets import CNNClassifier
-from models.hybrid.realtime.nets import HybridCAVN
+from src.models.cnn.realtime.nets import CNNClassifier
+from src.models.hybrid.realtime.nets import HybridCAVN
+from src.models.losses import FocalLoss
 
 # Conditionally import tools based on model type
 def get_model_tools(model_type):
     if model_type.lower() == "hybrid":
-        from models.hybrid.realtime.tools import Dataset_train, train_model, eval_model
+        from src.models.hybrid.realtime.tools import Dataset_train, train_model, eval_model
     else:  # default to cnn
-        from models.cnn.realtime.tools import Dataset_train, train_model, eval_model
+        from src.models.cnn.realtime.tools import Dataset_train, train_model, eval_model
     return Dataset_train, train_model, eval_model
 
 # Import tools will be done dynamically in __init__ 
 
 class VTaCClient(fl.client.NumPyClient):
-    def __init__(self, hospital_id, data_dir, params, model_type="cnn"):
+    def __init__(self, hospital_id, data_dir, params, model_type="cnn", use_focal_loss=False, use_rbr=False, fn_penalty=5.0, fp_penalty=1.0):
         self.hospital_id = hospital_id
         self.data_dir = data_dir
         self.params = params
         self.model_type = model_type.lower()
+        self.use_focal_loss = use_focal_loss
+        self.use_rbr = use_rbr
+        self.fn_penalty = fn_penalty
+        self.fp_penalty = fp_penalty
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
         # Dynamically import tools based on model type
@@ -39,13 +44,35 @@ class VTaCClient(fl.client.NumPyClient):
 
         self.load_data()
         self.initialize_model()
+        
+        # Initialize RBR Sampler if enabled
+        if self.use_rbr:
+            from src.data.rbr_sampler import RBRSampler
+            self.rbr_sampler = RBRSampler(self.hospital_id, self.data_dir)
+            
+            # Run Warmup Phase
+            def get_embeddings(signal_segment):
+                signal_segment = signal_segment.to(self.device)
+                with torch.no_grad():
+                    if self.model_type == "hybrid":
+                         context = self.get_context_features(signal_segment)
+                         _, embeddings = self.model(signal_segment, context)
+                    else:
+                         _, embeddings = self.model(signal_segment)
+                return embeddings
+
+            self.rbr_sampler.warmup(self.train_loader, self.device, get_embeddings)
+        else:
+            self.rbr_sampler = None
 
     def initialize_model(self):
         """Clean initialization logic"""
         # 1. Base CNN
         base_cnn = CNNClassifier(
             inputs=self.num_channels,
-            dropout=self.params["dropout"]
+            dropout=self.params["dropout"],
+            # Ensure features match what RBR expects? 
+            # RBR expects embeddings. CNN output is fine.
         ).to(self.device)
 
         if self.model_type == "hybrid":
@@ -63,10 +90,18 @@ class VTaCClient(fl.client.NumPyClient):
             weight_decay=self.params["adam_weight_decay"]
         )
         
-        # Loss Function (BCEWithLogitsLoss includes Sigmoid)
-        self.criterion = nn.BCEWithLogitsLoss(
-            pos_weight=torch.tensor([self.params["weighted_class"]]).to(self.device)
-        )
+        # Loss Function
+        if self.use_focal_loss:
+            print(f"Hospital {self.hospital_id}: Using Focal Loss")
+            self.criterion = FocalLoss(
+                alpha=self.params.get("focal_alpha", 0.75),
+                gamma=self.params.get("focal_gamma", 2.0)
+            )
+        else:
+            print(f"Hospital {self.hospital_id}: Using BCEWithLogitsLoss")
+            self.criterion = nn.BCEWithLogitsLoss(
+                pos_weight=torch.tensor([self.params["weighted_class"]]).to(self.device)
+            )
 
     def load_data(self):
         # ... (Keep your existing data loading logic exactly as is) ...
@@ -117,9 +152,11 @@ class VTaCClient(fl.client.NumPyClient):
 
         if self.model_type == "hybrid":
             context = self.get_context_features(inputs)
-            outputs = self.model(inputs, context)
+            # Unpack tuple output
+            outputs, _ = self.model(inputs, context)
         else:
-            outputs = self.model(inputs)
+            # Unpack tuple output
+            outputs, _ = self.model(inputs)
             
         return outputs, targets
 
@@ -135,12 +172,14 @@ class VTaCClient(fl.client.NumPyClient):
                 self.optimizer.zero_grad()
                 
                 # Use the proper training pipeline from tools.py
+                # PASS RBR SAMPLER
                 loss, _, _, _ = self.train_model(
                     batch, 
                     self.model, 
                     self.criterion, 
                     self.device, 
-                    weight=self.params.get("differ_loss_weight", 0.0)
+                    weight=self.params.get("differ_loss_weight", 0.0),
+                    rbr_sampler=self.rbr_sampler
                 )
                 
                 # Ensure gradient calculation with tiny epsilon
@@ -212,11 +251,12 @@ class VTaCClient(fl.client.NumPyClient):
         except:
             auc = 0.5
         
-        # Threshold Search: scan from 0.1 to 0.9 with step 0.05
+        # Granular Threshold Search: scan from 0.01 to 0.99 with 100 steps
         best_score = -np.inf
         best_metrics = None
+        best_thresh = 0.5
         
-        thresholds = np.arange(0.1, 0.95, 0.05)  # 0.1, 0.15, 0.2, ..., 0.9
+        thresholds = np.linspace(0.01, 0.99, 99)
         
         for thresh in thresholds:
             preds_bin = (all_preds >= thresh).astype(int)
@@ -228,10 +268,14 @@ class VTaCClient(fl.client.NumPyClient):
             
             TPR = TP / (TP + FN) if (TP + FN) > 0 else 0
             TNR = TN / (TN + FP) if (TN + FP) > 0 else 0
-            Score = 100 * (TP + TN) / (TP + TN + FP + 5 * FN) if (TP + TN + FP + 5 * FN) > 0 else 0
+            # Objective-Fitting Score: Minimize cost of missed alarms (FN)
+            total_cost = (self.fn_penalty * FN) + (self.fp_penalty * FP)
+            max_cost = (self.fn_penalty * (all_targets == 1).sum()) + (self.fp_penalty * (all_targets == 0).sum())
+            Score = 100 * (1 - total_cost / max_cost) if max_cost > 0 else 50.0
             
             if Score > best_score:
                 best_score = Score
+                best_thresh = thresh
                 best_metrics = {
                     "TPR": TPR * 100,
                     "TNR": TNR * 100,
@@ -243,7 +287,8 @@ class VTaCClient(fl.client.NumPyClient):
             "AUC": auc,
             "TPR": best_metrics["TPR"],
             "TNR": best_metrics["TNR"],
-            "Score": best_metrics["Score"]
+            "Score": best_metrics["Score"],
+            "Threshold": float(best_thresh)
         }
 
     # Helper methods for Flower
@@ -256,14 +301,16 @@ class VTaCClient(fl.client.NumPyClient):
             for param, param_np in params_dict:
                 param.copy_(torch.from_numpy(param_np))
 
-def create_client(hospital_id, data_dir, model_type="cnn"):
+def create_client(hospital_id, data_dir, model_type="cnn", use_focal_loss=False, use_rbr=False, fn_penalty=5.0, fp_penalty=1.0):
     params = {
         "batch_size": 32,
         "learning_rate": 0.001, 
         "adam_weight_decay": 0.0001,
         "weighted_class": 10.0, # Changed from 2.0 to 10.0 for higher sensitivity
+        "focal_alpha": 0.75,
+        "focal_gamma": 2.0,
         "dropout": 0.3,
         "local_epochs": 1,
         "seed": 42 + hospital_id
     }
-    return VTaCClient(hospital_id, data_dir, params, model_type)
+    return VTaCClient(hospital_id, data_dir, params, model_type, use_focal_loss, use_rbr, fn_penalty, fp_penalty)

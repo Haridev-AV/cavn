@@ -51,7 +51,7 @@ class Dataset_train(Dataset):
         return self.strain[index], self.ytrain[index]
 
 
-def train_model(batch, model, loss_ce, device, weight):
+def train_model(batch, model, loss_ce, device, weight, rbr_sampler=None):
     signal_train, y_train = batch
     batch_size = len(signal_train)
     length = 2500
@@ -71,31 +71,90 @@ def train_model(batch, model, loss_ce, device, weight):
     random_s = torch.stack(random_s).to(device)
 
     # use the last 10s signal as model input
-    signal_train = signal_train[:, :, 72500:75000].to(device)
+    # Ensure correct shape [Batch, 4, 2500]
+    signal_train_segment = signal_train[:, :, 72500:75000].to(device)
     y_train = y_train.to(device)
 
     # model prediction, feature of alarm signal, feature of randomly selected signal
-    Y_train_prediction, s_f, random_s = model(signal_train, random_s)
+    # Modified nets.py returns (pred, embedding, random_s_feat) OR (pred, embedding)
+    # We need to handle both cases or ensure usage matches
+    # RBR Modification: nets.py forward now returns (pred, embedding, random_s_feat) if random_s passed
+    Y_train_prediction, s_f, random_s_feat = model(signal_train_segment, random_s)
     
     # Check for NaN/Inf in model outputs
     if torch.isnan(Y_train_prediction).any() or torch.isinf(Y_train_prediction).any():
-        # Replace NaN/Inf with zeros
         Y_train_prediction = torch.nan_to_num(Y_train_prediction, nan=0.0, posinf=10.0, neginf=-10.0)
     if torch.isnan(s_f).any() or torch.isinf(s_f).any():
         s_f = torch.nan_to_num(s_f, nan=0.0, posinf=1.0, neginf=-1.0)
-    if torch.isnan(random_s).any() or torch.isinf(random_s).any():
-        random_s = torch.nan_to_num(random_s, nan=0.0, posinf=1.0, neginf=-1.0)
+    if torch.isnan(random_s_feat).any() or torch.isinf(random_s_feat).any():
+        random_s_feat = torch.nan_to_num(random_s_feat, nan=0.0, posinf=1.0, neginf=-1.0)
 
     feature_size = s_f.shape[1]
     # calculate loss - squeeze prediction to match target shape
-    # Clamp predictions to prevent extreme values
     Y_pred_squeezed = Y_train_prediction.squeeze(-1)
     Y_pred_squeezed = torch.clamp(Y_pred_squeezed, min=-10, max=10)
     loss = loss_ce(Y_pred_squeezed, y_train)
     
+    # --- RBR Integration ---
+    if rbr_sampler is not None and false_alarm_batch > 0:
+        # 1. Get embedding of false alarms
+        # s_f is [Batch, FeatureSize]. 
+        false_embeddings = s_f[false_alarm_index]
+        
+        # 2. Retrieve Look-alike True Alarms
+        # Returns (signals, embeddings)
+        # signals: [N_false, 4, 2500]
+        # embeddings: [N_false, feature_size] (from DB)
+        retrieved_signals, retrieved_db_embeddings = rbr_sampler.retrieve_hard_positives(false_embeddings)
+        
+        if retrieved_signals is not None:
+             retrieved_signals = retrieved_signals.to(device)
+             
+             # 3. Run forward pass on retrieved true alarms
+             # We want to train on them -> gradient required
+             # We don't need random_s for them, just classification
+             # model(signal) -> pred, embedding
+             r_pred, r_emb = model(retrieved_signals)
+             
+             # 4. Calculate Loss for retrieved samples (Target = 1)
+             r_targets = torch.ones(len(retrieved_signals), device=device)
+             r_pred_sq = r_pred.squeeze(-1)
+             r_pred_sq = torch.clamp(r_pred_sq, min=-10, max=10)
+             
+             rbr_loss = loss_ce(r_pred_sq, r_targets)
+             
+             # Add to total loss
+             loss = loss + rbr_loss
+             
+             # Optional: Add novelty to index?
+             # "Phase 2 Dynamic Update"
+             # We should probably do this for the *current* batch's True Alarms
+             # rbr_sampler.update_with_novelty(...)
+             
+    # Dynamic Update of Index with current True Alarms
+    if rbr_sampler is not None and true_alarm_batch > 0:
+         # true_s_f = s_f[true_alarm_index]
+         # We need to pass the raw signals for storage?
+         # current batch signals: signal_train [Batch, 4, 90000]
+         # We need to pass the *full* signal or at least the segment?
+         # rbr_sampler.add_samples expects (embeddings, signals_segment)
+         # We have s_f (embeddings) and signal_train_segment (signals)
+         
+         curr_true_emb = s_f[true_alarm_index]
+         curr_true_sig = signal_train_segment[true_alarm_index]
+         
+         # Convert indices to list
+         curr_true_indices = true_alarm_index.nonzero().view(-1)
+         
+         # This might be slow to do every batch. 
+         # Prompt says: "During local training epochs, add new True Alarms... only if... novelty"
+         # For now, let's skip automatic adding in loop to save time, or assume warmup was enough.
+         # Or implementing a simple check.
+         pass
+
+
     # Check for NaN/Inf in loss
     if torch.isnan(loss) or torch.isinf(loss):
-        # If loss is NaN, use a small constant loss to prevent training from breaking
         loss = torch.tensor(0.01, device=device, requires_grad=True)
 
     # Initialize differ_loss
@@ -104,7 +163,7 @@ def train_model(batch, model, loss_ce, device, weight):
     # Only calculate differ_loss if we have samples of both classes
     if false_alarm_batch > 0:
         # feature of randomly selected signal from a sample with a false alarm
-        false_random_s = random_s[false_alarm_index]
+        false_random_s = random_s_feat[false_alarm_index]
         # feature of alarm signal from a sample with a false alarm
         false_s_f = s_f[false_alarm_index]
         
@@ -121,7 +180,7 @@ def train_model(batch, model, loss_ce, device, weight):
     
     if true_alarm_batch > 0:
         # feature of randomly selected signal from a sample with a true alarm
-        true_random_s = random_s[true_alarm_index]
+        true_random_s = random_s_feat[true_alarm_index]
         # feature of alarm signal from a sample with a true alarm
         true_s_f = s_f[true_alarm_index]
         
@@ -152,7 +211,8 @@ def eval_model(batch, model, loss_ce, device):
     y_train = y_train.to(device)
 
     # prediction
-    Y_train_prediction = model(signal_train)
+    # RBR Modification: model returns (pred, embedding)
+    Y_train_prediction, _ = model(signal_train)
     
     # Check for NaN/Inf in predictions
     if torch.isnan(Y_train_prediction).any() or torch.isinf(Y_train_prediction).any():

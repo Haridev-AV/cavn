@@ -4,11 +4,17 @@ import torch.optim as optim
 from torch.utils.data import DataLoader, ConcatDataset, WeightedRandomSampler
 import numpy as np
 import os
+import sys
+
+# Add project root to sys.path
+project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(project_root)
+
 from sklearn.metrics import roc_auc_score
 from scipy.stats import kurtosis, skew
-from models.cnn.realtime.nets import CNNClassifier
-from models.hybrid.realtime.nets import HybridCAVN
-from models.cnn.realtime.tools import Dataset_train
+from src.models.cnn.realtime.nets import CNNClassifier
+from src.models.hybrid.realtime.nets import HybridCAVN
+from src.models.cnn.realtime.tools import Dataset_train
 
 # --- MEDICAL IMBALANCE CONFIGURATION ---
 PARAMS = {

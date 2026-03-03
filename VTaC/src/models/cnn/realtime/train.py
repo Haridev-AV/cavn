@@ -31,8 +31,8 @@ if __name__ == "__main__":
         torch.backends.cudnn.benchmark = False
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    # Get the project root directory (3 levels up from this script)
-    project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    # Get the project root directory (now 4 levels up + src = 5 levels up from this script)
+    project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
     data_dir = os.path.join(project_root, "data", "out", "sample-norm")
     os.chdir(data_dir)
     # load preprocessed dataset
