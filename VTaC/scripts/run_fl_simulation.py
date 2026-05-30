@@ -1,7 +1,3 @@
-"""
-Federated Learning Simulation for VTaC
-Runs the complete federated learning process with multiple hospital clients
-"""
 import subprocess
 import sys
 import os

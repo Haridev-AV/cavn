@@ -2,27 +2,17 @@ import torch
 import time
 import numpy as np
 from models.cnn.realtime.nets import CNNClassifier
-from models.hybrid.realtime.nets import HybridCAVN  # Ensure this import matches your file structure
+from models.hybrid.realtime.nets import HybridCAVN
 
 def benchmark_inference(model, device, is_hybrid=False, num_runs=1000):
-    """
-    Measures the average inference time of the model.
-    
-    Args:
-        model: The PyTorch model to test.
-        device: 'cpu' or 'cuda'.
-        is_hybrid: Boolean, set True if model needs context input.
-        num_runs: Number of forward passes to average.
-    """
+
     model.eval()
     model.to(device)
 
-    # 1. Create Dummy Input (1 Batch, 2 Channels, 2500 Samples for 10s @ 250Hz)
     dummy_wave = torch.randn(1, 2, 2500).float().to(device)
     dummy_context = torch.randn(1, 4).float().to(device) if is_hybrid else None
 
     # 2. Warm-up Phase (Critical for GPU)
-    # The first few passes are always slower due to memory allocation/caching
     print(f"Warming up ({device})...")
     with torch.no_grad():
         for _ in range(50):

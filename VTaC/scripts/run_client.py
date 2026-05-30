@@ -6,7 +6,7 @@ import flwr as fl
 import sys
 import os
 import argparse
-from fl_client import VTaCClient
+from VTaC.federated.fl_client import VTaCClient
 
 
 def main():

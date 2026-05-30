@@ -216,7 +216,7 @@ class VTaCClient(fl.client.NumPyClient):
         best_score = -np.inf
         best_metrics = None
         
-        thresholds = np.arange(0.1, 0.95, 0.05)  # 0.1, 0.15, 0.2, ..., 0.9
+        thresholds = np.arange(0.1, 0.95, 0.05)
         
         for thresh in thresholds:
             preds_bin = (all_preds >= thresh).astype(int)

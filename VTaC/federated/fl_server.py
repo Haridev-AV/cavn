@@ -1,7 +1,3 @@
-"""
-Federated Learning Server for VTaC CNN Model
-Coordinates training across multiple hospital clients using FedAvg
-"""
 import flwr as fl
 import os
 from typing import List, Tuple, Optional, Dict, Any
@@ -9,7 +5,6 @@ import numpy as np
 
 
 def weighted_average(metrics: List[Tuple[int, Dict[str, Any]]]) -> Dict[str, Any]:
-    """Aggregate metrics weighted by the number of samples for AUC, TPR, TNR, ACC, and Score"""
     if not metrics:
         return {}
 
